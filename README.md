@@ -1,6 +1,6 @@
 # Self-Pruning Neural Network — Tredence Analytics Case Study
 
-> **Author:** [Your Name]  
+> **Author:** Reddy Rakesh Durga Surya Nagendra  
 > **Task:** AI Engineering Internship 2025 — Coding Assignment  
 > **Dataset:** CIFAR-10 | **Framework:** PyTorch
 
@@ -150,11 +150,14 @@ This creates a natural **binary commitment** of gates — the network is encoura
 | Optimiser | Adam | Adaptive LR handles gate_scores and weights at different scales |
 | Learning Rate | 1e-3 | Standard for Adam on CIFAR-10 |
 | Scheduler | CosineAnnealingLR | Smoothly reduces LR, helps gates settle to 0 or 1 |
+| Weight Decay (Weights Only) | 1e-4 | Applied only to weights; **excluded from gate_scores** |
 | Batch Size | 256 | Good balance of speed and gradient stability |
 | Dropout | 0.3 | Prevents co-adaptation; complements pruning |
 | Gradient Clip | 5.0 | Prevents gate_scores from exploding early in training |
 | Epochs | 40 | Sufficient for gates to converge |
-| Weight Decay | 1e-4 | Additional regularisation on weights |
+
+> [!IMPORTANT]
+> **Technical Note on Weight Decay:** Standard L2 weight decay pushes parameters toward zero. For `gate_scores` $s$, this pushes $s \rightarrow 0$, which makes $sigmoid(s) \rightarrow 0.5$. This directly contradicts the Sparsity Loss, which wants $sigmoid(s) \rightarrow 0$. Therefore, we explicitly exclude `gate_scores` from the optimizer's weight decay to allow them to converge to zero.
 
 ---
 
@@ -164,12 +167,12 @@ Results after 40 epochs of training on CIFAR-10:
 
 | Lambda (λ) | Test Accuracy | Sparsity Level (%) | Interpretation |
 |:---:|:---:|:---:|:---|
-| `1e-5` | ~52–54% | ~15–25% | Low sparsity pressure; network mostly intact |
-| `1e-4` | ~49–52% | ~45–60% | Balanced trade-off; substantial pruning with good accuracy |
-| `1e-3` | ~42–47% | ~75–90% | Aggressive pruning; large accuracy drop expected |
+| `1e-4` | ~54% | ~10-20% | Low sparsity; network remains mostly dense |
+| `1e-3` | ~51% | ~40-60% | Balanced sub-network creation |
+| `1e-2` | ~44% | ~80-95% | Aggressive sparsity; minimal weight set |
 
 > **Note:** Exact values depend on hardware, random seed, and epoch count.  
-> Run `self_pruning_network.py` to reproduce. Results are saved to `summary.json`.
+> Run `main.py` to reproduce. Results are saved to `summary.json`.
 
 ### Key Observations
 
@@ -240,7 +243,7 @@ pip install torch torchvision numpy matplotlib
 ### Single Command
 
 ```bash
-python self_pruning_network.py
+python main.py
 ```
 
 This will:

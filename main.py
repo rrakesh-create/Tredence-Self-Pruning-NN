@@ -31,8 +31,9 @@ np.random.seed(SEED)
 if torch.cuda.is_available():
     torch.cuda.manual_seed_all(SEED)
 
+# DEVICE is determined here, but print it only in main to avoid worker spam
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-print(f"[INFO] Using device: {DEVICE}")
+# print(f"[INFO] Using device: {DEVICE}") # Moved to main
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -73,7 +74,8 @@ class PrunableLinear(nn.Module):
         # Kaiming uniform for weights (standard practice)
         nn.init.kaiming_uniform_(self.weight, a=np.sqrt(5))
         # Gate scores centred at ~0.5 sigmoid value with slight spread
-        nn.init.normal_(self.gate_scores, mean=0.0, std=0.01)
+        # Start more "open" (sigmoid(1.0) ≈ 0.73) to let classification gradients protect useful weights early
+        nn.init.normal_(self.gate_scores, mean=1.0, std=0.01)
         if self.bias is not None:
             fan_in = self.in_features
             bound = 1 / np.sqrt(fan_in) if fan_in > 0 else 0
@@ -278,12 +280,31 @@ def train(lambda_sparse: float,
     Returns a result dict with accuracy, sparsity, and gate values.
     """
     print(f"\n{'='*65}")
-    print(f"  Training with λ = {lambda_sparse}   |  epochs={epochs}")
+    print(f"  Training with Lambda = {lambda_sparse}   |  epochs={epochs}")
     print(f"{'='*65}")
 
     train_loader, test_loader = get_cifar10_loaders(batch_size)
     model     = SelfPruningNet().to(DEVICE)
-    optimizer = optim.Adam(model.parameters(), lr=lr, weight_decay=1e-4)
+    # --- Optimization strategy ---
+    # We must exclude gate_scores from weight decay!
+    # Weight decay (L2) on gate_scores pushes them towards 0, which makes sigmoid(gate_scores) -> 0.5.
+    # This directly fights the Sparsity Loss (which wants sigmoid -> 0).
+    weight_params = []
+    gate_params = []
+    for name, param in model.named_parameters():
+        if "gate_scores" in name:
+            gate_params.append(param)
+        else:
+            weight_params.append(param)
+
+    # --- Optimization strategy ---
+    # 1. Weight params use standard LR and weight decay.
+    # 2. Gate params use 10x higher LR to ensure binary commitment (0 or 1)
+    #    within the epoch budget, and 0 weight decay to avoid bias towards 0.5.
+    optimizer = optim.Adam([
+        {'params': weight_params, 'weight_decay': 1e-4},
+        {'params': gate_params,   'weight_decay': 0, 'lr': lr * 10}
+    ], lr=lr)
 
     # Cosine annealing reduces LR smoothly – helps gates settle near 0 or 1
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
@@ -303,14 +324,14 @@ def train(lambda_sparse: float,
         history["test_acc"].append(te_acc)
         history["sparsity"].append(sparsity)
 
-        if epoch % 10 == 0 or epoch == epochs:
+        if epoch % 5 == 0 or epoch == epochs:
             print(f"  → Test Acc: {te_acc:.2f}%  |  Sparsity: {sparsity:.1f}%")
 
     final_test_acc = evaluate(model, test_loader)
     final_sparsity = model.sparsity_level()
     gate_values    = model.all_gate_values()
 
-    print(f"\n  [FINAL] λ={lambda_sparse}  |  "
+    print(f"\n  [FINAL] Lambda={lambda_sparse}  |  "
           f"Test Acc: {final_test_acc:.2f}%  |  "
           f"Sparsity: {final_sparsity:.1f}%")
 
@@ -346,7 +367,7 @@ def plot_results(results: list[dict], save_path: str = "results.png"):
     ax1.axvline(x=0.01, color="red", linestyle="--", linewidth=1.2, label="Prune threshold (0.01)")
     pruned_frac = (best["gate_values"] < 0.01).mean() * 100
     ax1.set_title(
-        f"Gate Distribution (λ={best['lambda']})\n"
+        f"Gate Distribution (Lambda={best['lambda']})\n"
         f"Sparsity: {best['sparsity']:.1f}%  |  Acc: {best['test_acc']:.1f}%",
         fontsize=10
     )
@@ -364,7 +385,7 @@ def plot_results(results: list[dict], save_path: str = "results.png"):
     for i, r in enumerate(results):
         epochs = range(1, len(r["history"]["test_acc"]) + 1)
         ax2.plot(epochs, r["history"]["test_acc"],
-                 label=f"λ={r['lambda']}", color=colors[i % len(colors)], linewidth=1.8)
+                 label=f"Lambda={r['lambda']}", color=colors[i % len(colors)], linewidth=1.8)
     ax2.set_title("Test Accuracy vs Epoch", fontsize=10)
     ax2.set_xlabel("Epoch")
     ax2.set_ylabel("Test Accuracy (%)")
@@ -376,7 +397,7 @@ def plot_results(results: list[dict], save_path: str = "results.png"):
     for i, r in enumerate(results):
         epochs = range(1, len(r["history"]["sparsity"]) + 1)
         ax3.plot(epochs, r["history"]["sparsity"],
-                 label=f"λ={r['lambda']}", color=colors[i % len(colors)], linewidth=1.8)
+                 label=f"Lambda={r['lambda']}", color=colors[i % len(colors)], linewidth=1.8)
     ax3.set_title("Sparsity Level vs Epoch", fontsize=10)
     ax3.set_xlabel("Epoch")
     ax3.set_ylabel("Sparsity (%)")
@@ -404,9 +425,10 @@ def print_results_table(results: list[dict]):
 # ──────────────────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
 
-    # Three λ values: low → medium → high sparsity pressure
-    LAMBDA_VALUES = [1e-5, 1e-4, 1e-3]
-    EPOCHS        = 40       # increase to 60–80 for better accuracy
+    print(f"[INFO] Using device: {DEVICE}")
+    # With 10x Gate LR, we can use smaller lambdas for better selectivity
+    LAMBDA_VALUES = [1e-4, 1e-3, 1e-2]
+    EPOCHS        = 40       # Final training length for convergence
     LR            = 1e-3
     BATCH_SIZE    = 256
 
