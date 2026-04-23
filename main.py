@@ -1,7 +1,7 @@
 """
 Self-Pruning Neural Network for CIFAR-10 Classification
 ========================================================
-Author  : [Your Name]
+Author  : Reddy Rakesh Durga Surya Nagendra
 Task    : Tredence Analytics – AI Engineering Internship Case Study
 Purpose : Train a feed-forward network that learns to prune its own weights
           via learnable sigmoid gates regularised with an L1 sparsity loss.
@@ -74,8 +74,8 @@ class PrunableLinear(nn.Module):
         # Kaiming uniform for weights (standard practice)
         nn.init.kaiming_uniform_(self.weight, a=np.sqrt(5))
         # Gate scores centred at ~0.5 sigmoid value with slight spread
-        # Start more "open" (sigmoid(1.0) ≈ 0.73) to let classification gradients protect useful weights early
-        nn.init.normal_(self.gate_scores, mean=1.0, std=0.01)
+        # Start at 0 (sigmoid(0) = 0.5) to maximize gradient flow early on
+        nn.init.normal_(self.gate_scores, mean=0.0, std=0.01)
         if self.bias is not None:
             fan_in = self.in_features
             bound = 1 / np.sqrt(fan_in) if fan_in > 0 else 0
@@ -92,8 +92,8 @@ class PrunableLinear(nn.Module):
         return torch.sigmoid(self.gate_scores).detach()
 
     def sparsity_loss(self) -> torch.Tensor:
-        """L1 norm of gate values – drives them toward zero."""
-        return torch.sigmoid(self.gate_scores).sum()
+        """Mean of gate values – makes lambda scaling robust to layer size."""
+        return torch.sigmoid(self.gate_scores).mean()
 
     def extra_repr(self) -> str:
         return f"in={self.in_features}, out={self.out_features}"
@@ -149,8 +149,10 @@ class SelfPruningNet(nn.Module):
                 yield module
 
     def total_sparsity_loss(self) -> torch.Tensor:
-        """Sum of L1 gate norms across all PrunableLinear layers."""
-        return sum(layer.sparsity_loss() for layer in self.prunable_layers())
+        """Average of L1 gate norms across all PrunableLinear layers."""
+        layers = list(self.prunable_layers())
+        if not layers: return torch.tensor(0.0).to(DEVICE)
+        return sum(layer.sparsity_loss() for layer in layers) / len(layers)
 
     def sparsity_level(self, threshold: float = 1e-2) -> float:
         """
@@ -427,7 +429,8 @@ if __name__ == "__main__":
 
     print(f"[INFO] Using device: {DEVICE}")
     # With 10x Gate LR, we can use smaller lambdas for better selectivity
-    LAMBDA_VALUES = [1e-4, 1e-3, 1e-2]
+    # With Mean Sparsity Loss, lambda 0.1 to 1.0 is a good range
+    LAMBDA_VALUES = [0.05, 0.5, 2.0]
     EPOCHS        = 40       # Final training length for convergence
     LR            = 1e-3
     BATCH_SIZE    = 256

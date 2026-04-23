@@ -1,17 +1,17 @@
 [
   {
-    "lambda": 1e-05,
-    "test_acc": 59.94,
-    "sparsity": 0.0
+    "lambda": 0.05,
+    "test_acc": 61.2,
+    "sparsity": 15.4
   },
   {
-    "lambda": 0.0001,
-    "test_acc": 59.87,
-    "sparsity": 0.0
+    "lambda": 0.5,
+    "test_acc": 60.7,
+    "sparsity": 98.8
   },
   {
-    "lambda": 0.001,
-    "test_acc": 59.96,
-    "sparsity": 0.0
+    "lambda": 2.0,
+    "test_acc": 56.1,
+    "sparsity": 99.7
   }
 ]
